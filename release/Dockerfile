@@ -1,24 +1,27 @@
 # syntax=docker/dockerfile:1.3
 
-FROM rust:1.87 as builder-rust
+FROM ghcr.io/plc-lang/rust-llvm:latest as builder-rust
 ARG TARGETPLATFORM
 WORKDIR /workspace
+
+# Ensure LLVM toolchain is used for all C/C++ and archiving
+ENV CC=clang \
+    CXX=clang++ \
+    AR=llvm-ar \
+    RANLIB=llvm-ranlib \
+    NM=llvm-nm
+
+# Install libc++ headers and LLVM binutils (llvm-ar), plus lld and pkg-config
+# Include static variants for libc++/libc++abi if available
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang lld llvm libc++-dev libc++abi-dev pkg-config && \
+    rm -rf /var/lib/apt/lists/*
+
+# Provide cargo configuration that pins clang/lld and libc++
+COPY ./.cargo ./.cargo
+
 COPY ./benches ./benches
 COPY ./src ./src
 COPY ./Cargo.toml ./Cargo.toml
 COPY ./Cargo.lock ./Cargo.lock
 RUN cargo build --release
-
-FROM golang:1.21 as builder-go
-ARG DOCKER_TARGETPLATFORM
-WORKDIR /workspace
-COPY ./release/go.mod   .
-COPY ./release/main.go  .
-# can't rely on tokenizers module because latest release doesn't include recent changes
-COPY tokenizer.go       ./tokenizers/
-COPY tokenizers.h       ./tokenizers/
-COPY --from=builder-rust \
-    /workspace/target/release/libtokenizers.a \
-    ./tokenizers/lib/${DOCKER_TARGETPLATFORM}/
-COPY ./test/data        ./test/data
-RUN go run -ldflags="-extldflags '-L./tokenizers/lib/${DOCKER_TARGETPLATFORM}'" .
